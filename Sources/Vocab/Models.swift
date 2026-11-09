@@ -310,8 +310,11 @@ final class LookupModel: ObservableObject {
 
     func exitReading() { readingText = "" }
 
-    /// Open a word from history/recents: fill the field, show it, no suggestion churn.
+    /// Open a word (history, paste, wordbook, navigation): fill the field and show it.
+    /// Pass `record: false` for 「最近查询」 / back-forward so order and times stay put.
+    /// Cancels in-flight suggest/dwell so a prior typed query cannot rewrite history after this.
     func open(_ word: String, record: Bool = true) {
+        suggestTask?.cancel(); dwellTask?.cancel()
         // Only suppress when the field actually changes, or the flag would swallow the next keystroke.
         if query != word { suppressQueryChange = true }
         query = word

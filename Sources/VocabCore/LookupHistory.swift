@@ -1,5 +1,22 @@
 import Foundation
 
+/// Why a dictionary entry is being shown. Only an active lookup rewrites 「最近查询」.
+public enum LookupOpenReason: Equatable, Sendable {
+    /// Typing, paste, suggestion commit, wordbook → dictionary.
+    case activeLookup
+    /// Clicking a 「最近查询」 row: show the entry, keep order and times.
+    case historyBrowse
+    /// ⌘[ / ⌘] back-forward.
+    case navigation
+
+    public var recordsHistory: Bool {
+        switch self {
+        case .activeLookup: return true
+        case .historyBrowse, .navigation: return false
+        }
+    }
+}
+
 /// Persistent 词典 lookup history: one entry per word (case-insensitive), most recent first, capped.
 /// Stored as JSON in UserDefaults (no wordbook schema change); migrates the old `recentLookups` list.
 public struct LookupHistory: Codable, Equatable, Sendable {

@@ -39,4 +39,29 @@ final class LookupHistoryTests: XCTestCase {
         XCTAssertEqual(LookupHistory.load(d).words, ["开发者", "朝三暮四", "你们", "apple"])
         XCTAssertNotNil(d.data(forKey: LookupHistory.defaultsKey))
     }
+
+    func testOpenReasonOnlyActiveLookupWritesHistory() {
+        XCTAssertTrue(LookupOpenReason.activeLookup.recordsHistory)
+        XCTAssertFalse(LookupOpenReason.historyBrowse.recordsHistory)
+        XCTAssertFalse(LookupOpenReason.navigation.recordsHistory)
+    }
+
+    /// Simulates 「最近查询」 click: show without `record` — order and timestamps unchanged.
+    func testRecentBrowseDoesNotReorder() {
+        var h = LookupHistory(limit: 10)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        h.record("serendipity", at: t0)
+        h.record("adjust", at: t0 + 10)
+        h.record("朝三暮四", at: t0 + 20)
+        XCTAssertEqual(h.words, ["朝三暮四", "adjust", "serendipity"])
+        let before = h
+        // Browse an older row (no record call) — history must stay identical.
+        XCTAssertFalse(LookupOpenReason.historyBrowse.recordsHistory)
+        XCTAssertEqual(h, before)
+        XCTAssertEqual(h.entries.first { $0.word == "serendipity" }?.date, t0)
+        // An active lookup still bumps to front with a new time.
+        h.record("serendipity", at: t0 + 30)
+        XCTAssertEqual(h.words, ["serendipity", "朝三暮四", "adjust"])
+        XCTAssertEqual(h.entries.first?.date, t0 + 30)
+    }
 }
