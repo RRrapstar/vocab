@@ -207,7 +207,8 @@ final class LookupModel: ObservableObject {
 
     /// Show the entries for a word without touching the search field.
     /// Local dictionaries come first (milliseconds); network sources are fetched separately and appended.
-    func show(_ word: String, record: Bool = true) {
+    /// `browsing`: a 「最近查询」 row shown under an empty search field (skip the empty-field guard).
+    func show(_ word: String, record: Bool = true, browsing: Bool = false) {
         showTask?.cancel(); cancelNet()
         let dicts = DictionarySelection.enabled()
         let net = dicts.filter(\.isNetwork)
@@ -222,7 +223,7 @@ final class LookupModel: ObservableObject {
             }
             if Task.isCancelled { return }
             // The field was cleared meanwhile: never show an entry under an empty search field.
-            if self.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+            if !SidebarPick.mayShowResult(query: self.query, browsing: browsing) { return }
             VocabLog.log("lookup \(word): local \(r.entries.count) entries in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
             let term = r.entries.isEmpty ? word : r.word
             self.localShown = r.entries
@@ -326,8 +327,13 @@ final class LookupModel: ObservableObject {
     /// Sidebar 「最近查询」 click: fill the field and show the entry without rewriting history.
     /// Also arms the gate so a later search-field mirror → queryChanged → dwell cannot record.
     func openFromHistory(_ word: String) {
+        suggestTask?.cancel(); dwellTask?.cancel()
         historyGate.openFromHistory(word)
-        open(word, record: false)
+        readingText = ""
+        // Don't fill the search field: that switched the sidebar away from 「最近查询」 and looked
+        // like a fresh query. The field (and so `query`) stays empty; only the entry is shown.
+        query = SidebarPick.queryAfterBrowse(current: query)
+        show(word, record: false, browsing: true)
     }
 
     /// Open a word (paste, wordbook, navigation): fill the field and show it.

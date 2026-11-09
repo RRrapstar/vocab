@@ -13,12 +13,6 @@ extension Notification.Name {
     static let vocabFocusSearch = Notification.Name("VocabFocusSearch")
 }
 
-/// Sidebar rows: suggestions while typing, recent lookups otherwise.
-enum SidebarItem: Hashable {
-    case suggestion(String)   // Suggestion.ID
-    case recent(String)
-}
-
 /// Main window laid out like Dictionary.app. The AppKit toolbar (MainToolbar.swift) switches
 /// between the three peer modes 词典 · 生词本 · 背单词; the sidebar follows the mode.
 struct MainView: View {
@@ -54,6 +48,10 @@ struct MainView: View {
             if lookup.suppressQueryChange { lookup.suppressQueryChange = false; return }
             if state.mode != .lookup { return }
             lookup.queryChanged()
+        }
+        .onChange(of: lookup.searchedTerm) { _, t in
+            let keep = SidebarPick.keepSelection(sidebarSelection, searchedTerm: t)
+            if keep != sidebarSelection { sidebarSelection = keep }
         }
         .onChange(of: lookup.selection) { _, id in
             if let id, state.mode == .lookup { sidebarSelection = .suggestion(id) }
@@ -131,10 +129,10 @@ struct MainView: View {
 
     private func pick(_ item: SidebarItem?) {
         sidebarSelection = item
-        switch item {
-        case .suggestion(let id)?: lookup.select(id)
-        case .recent(let w)?: lookup.openFromHistory(w)
-        case nil: break
+        switch SidebarPick.route(item) {
+        case .selectSuggestion(let id): lookup.select(id)
+        case .browseHistory(let w): lookup.openFromHistory(w)   // show only: field, order, times untouched
+        case .none: break
         }
     }
 
