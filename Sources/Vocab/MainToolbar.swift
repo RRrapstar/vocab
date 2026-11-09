@@ -104,6 +104,10 @@ final class MainToolbarController: NSObject, NSToolbarDelegate, NSSearchFieldDel
                     self.window = nil
                     self.attach(to: w)
                 }
+                // Dictionary.app: activating the window selects the search field so typing / ⌘V replaces.
+                if self.state.mode == .lookup {
+                    DispatchQueue.main.async { [weak self] in self?.focusSearch() }
+                }
             }.store(in: &bag)
         VocabLog.log("toolbar attached: \(w.toolbar?.items.map(\.itemIdentifier.rawValue) ?? [])")
     }
@@ -198,6 +202,19 @@ final class MainToolbarController: NSObject, NSToolbarDelegate, NSSearchFieldDel
         f.stringValue = t
         f.currentEditor()?.selectedRange = NSRange(location: (t as NSString).length, length: 0)
         lookup.open(t)
+    }
+
+    /// 词典 ⌘V: always replace the previous query (or enter reading for a passage). Never append.
+    @discardableResult
+    private func handleLookupPaste(into f: NSSearchField) -> Bool {
+        switch TypeToSearch.lookupPaste(from: NSPasteboard.general.string(forType: .string)) {
+        case .reading(let text):
+            lookup.enterReading(text); return true
+        case .lookup(let t):
+            pasteLookup(t, f); return true
+        case .none:
+            return false
+        }
     }
 
     func focusSearch() {
@@ -415,13 +432,9 @@ final class MainToolbarController: NSObject, NSToolbarDelegate, NSSearchFieldDel
                 let k = e.charactersIgnoringModifiers?.lowercased() ?? ""
                 switch (k, cmd) {
                 case ("v", [.command]):
-                    // Empty or fully selected field in 词典: replace and look up at once; else a normal paste.
-                    let all = ed.selectedRange().location == 0 && ed.selectedRange().length == (ed.string as NSString).length
-                    if self.state.mode == .lookup, all, let raw = NSPasteboard.general.string(forType: .string), TypeToSearch.isPassage(raw) {
-                        self.lookup.enterReading(raw); return nil
-                    }
-                    if self.state.mode == .lookup, all, let t = TypeToSearch.pasteQuery(NSPasteboard.general.string(forType: .string)) {
-                        self.pasteLookup(t, f); return nil
+                    // 词典: always replace-and-look-up (Dictionary.app). 记词 filter: normal paste.
+                    if self.state.mode == .lookup {
+                        return self.handleLookupPaste(into: f) ? nil : e
                     }
                     ed.paste(nil); return nil
                 case ("c", [.command]): ed.copy(nil); return nil
@@ -432,13 +445,11 @@ final class MainToolbarController: NSObject, NSToolbarDelegate, NSSearchFieldDel
                 default: return e
                 }
             }
-            // 词典, nothing text-focused: ⌘V looks the clipboard text up (one line, trimmed).
-            if self.state.mode == .lookup, !textFocused, cmd == [.command], e.charactersIgnoringModifiers == "v" {
-                let raw = NSPasteboard.general.string(forType: .string)
-                if TypeToSearch.isPassage(raw), let raw { self.lookup.enterReading(raw); return nil }
-                guard let t = TypeToSearch.pasteQuery(raw) else { return e }
-                self.pasteLookup(t, f)
-                return nil
+            // 词典: ⌘V looks the clipboard up even when another view (e.g. entry WKWebView) has focus.
+            // The old !textFocused guard made the first ⌘V after activation a no-op in the search field.
+            if self.state.mode == .lookup, cmd == [.command],
+               (e.charactersIgnoringModifiers?.lowercased() == "v") {
+                return self.handleLookupPaste(into: f) ? nil : e
             }
             guard TypeToSearch.shouldRedirect(characters: e.characters, keyCode: e.keyCode,
                                               command: mods.contains(.command), control: mods.contains(.control),

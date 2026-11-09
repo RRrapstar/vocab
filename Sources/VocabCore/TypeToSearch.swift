@@ -20,8 +20,6 @@ public enum TypeToSearch {
         return true
     }
 
-    /// Clipboard text for a ⌘V lookup: one line (runs of whitespace/newlines → one space), trimmed,
-    /// capped at 100 characters; nil when nothing is left.
     /// Clipboard text that is a passage to read rather than a term to look up: more than 3 words,
     /// more than one non-empty line, or a run of 8+ CJK characters (Chinese has no spaces).
     public static func isPassage(_ raw: String?) -> Bool {
@@ -32,10 +30,25 @@ public enum TypeToSearch {
         return t.unicodeScalars.filter { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }.count >= 8
     }
 
+    /// Clipboard text for a ⌘V lookup: one line (runs of whitespace/newlines → one space), trimmed,
+    /// capped at 100 characters; nil when nothing is left.
     public static func pasteQuery(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let t = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
         guard !t.isEmpty else { return nil }
         return String(t.prefix(100))
+    }
+
+    /// What ⌘V should do on the 词典 page. Always replace the old query (Dictionary.app), never append.
+    public enum LookupPaste: Equatable {
+        case lookup(String)
+        case reading(String)
+        case none
+    }
+
+    public static func lookupPaste(from raw: String?) -> LookupPaste {
+        if isPassage(raw), let raw { return .reading(raw) }
+        if let t = pasteQuery(raw) { return .lookup(t) }
+        return .none
     }
 }
