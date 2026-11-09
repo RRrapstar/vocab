@@ -368,7 +368,10 @@ final class MainToolbarController: NSObject, NSToolbarDelegate, NSSearchFieldDel
             state.wordFilter = f.stringValue
             // Searching from 今日 shows matches across all words.
             if state.wordGroup == .today && !f.stringValue.isEmpty { state.wordGroup = .all }
-        case .lookup: lookup.query = f.stringValue
+        case .lookup:
+            // Skip no-op writes: programmatic stringValue mirror after openFromHistory must not
+            // re-assign query (that would clear suppress and start a dwell that rewrites history).
+            _ = lookup.applySearchFieldText(f.stringValue)
         }
     }
 
@@ -376,7 +379,7 @@ final class MainToolbarController: NSObject, NSToolbarDelegate, NSSearchFieldDel
         if let tv = f.currentEditor() as? NSTextView, tv.hasMarkedText() { return }
         switch state.mode {
         case .words: if state.wordFilter != f.stringValue { state.wordFilter = f.stringValue }
-        case .lookup: if lookup.query != f.stringValue { lookup.query = f.stringValue }
+        case .lookup: _ = lookup.applySearchFieldText(f.stringValue)
         }
     }
 

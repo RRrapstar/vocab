@@ -82,8 +82,10 @@ final class LookupModel: ObservableObject {
     @Published private(set) var nav: [String] = []
     @Published private(set) var navIndex = -1
     /// Recent lookups for the sidebar (most recent first, persisted).
-    @Published private(set) var history = LookupHistory.load()
+    @Published private(set) var history: LookupHistory
     var recents: [String] { history.words }
+    /// Suppresses dwell writes after 「最近查询」 / navigation; kept in sync with `history`.
+    private var historyGate: LookupHistoryGate
     private var dwellTask: Task<Void, Never>?
     /// Text zoom for entries (小/大, ⌘- / ⌘+), persisted.
     @Published var zoom: Double = UserDefaults.standard.object(forKey: "pageZoom") as? Double ?? 1.0 {
@@ -93,6 +95,12 @@ final class LookupModel: ObservableObject {
     var suppressQueryChange = false
     private var suggestTask: Task<Void, Never>?
     private var showTask: Task<Void, Never>?
+
+    private init() {
+        let h = LookupHistory.load()
+        history = h
+        historyGate = LookupHistoryGate(history: h)
+    }
 
     var dictionariesWithResults: [DictionaryInfo] {
         var seen = Set<String>(); var out: [DictionaryInfo] = []
@@ -134,10 +142,15 @@ final class LookupModel: ObservableObject {
                 self.show(q, record: false)
             }
             // A typed result that stays on screen > 1 s counts as a committed lookup.
+            // Skipped after 「最近查询」 browse (search-field mirror must not revive recording).
             self.dwellTask = Task {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 if Task.isCancelled || q != self.query.trimmingCharacters(in: .whitespacesAndNewlines) { return }
-                if !self.searchedTerm.isEmpty { self.recordHistory(self.searchedTerm) }
+                guard !self.searchedTerm.isEmpty else { return }
+                if self.historyGate.commitDwell(self.searchedTerm) {
+                    self.history = self.historyGate.history
+                    self.history.save()
+                }
             }
         }
     }
@@ -310,11 +323,22 @@ final class LookupModel: ObservableObject {
 
     func exitReading() { readingText = "" }
 
-    /// Open a word (history, paste, wordbook, navigation): fill the field and show it.
-    /// Pass `record: false` for 「最近查询」 / back-forward so order and times stay put.
-    /// Cancels in-flight suggest/dwell so a prior typed query cannot rewrite history after this.
+    /// Sidebar 「最近查询」 click: fill the field and show the entry without rewriting history.
+    /// Also arms the gate so a later search-field mirror → queryChanged → dwell cannot record.
+    func openFromHistory(_ word: String) {
+        historyGate.openFromHistory(word)
+        open(word, record: false)
+    }
+
+    /// Open a word (paste, wordbook, navigation): fill the field and show it.
+    /// Pass `record: false` for back-forward. Cancels in-flight suggest/dwell.
     func open(_ word: String, record: Bool = true) {
         suggestTask?.cancel(); dwellTask?.cancel()
+        if record {
+            historyGate.noteUserEditedQuery()   // active lookup may record
+        } else {
+            historyGate.openFromHistory(word)   // browse / navigation: suppress dwell
+        }
         // Only suppress when the field actually changes, or the flag would swallow the next keystroke.
         if query != word { suppressQueryChange = true }
         query = word
@@ -322,6 +346,17 @@ final class LookupModel: ObservableObject {
         suggestionsQuery = nil
         selection = nil
         show(word, record: record)
+    }
+
+    /// Toolbar search field → model. Returns false when text already matches (programmatic mirror).
+    @discardableResult
+    func applySearchFieldText(_ text: String) -> Bool {
+        guard LookupHistoryGate.shouldApplySearchFieldText(currentQuery: query, fieldText: text) else {
+            return false
+        }
+        historyGate.noteUserEditedQuery()
+        query = text
+        return true
     }
 
     func recordVisit(_ t: String) {
@@ -332,9 +367,25 @@ final class LookupModel: ObservableObject {
         recordHistory(t)
     }
 
-    func recordHistory(_ t: String) { history.record(t); history.save() }
-    func removeHistory(_ w: String) { history.remove(w); history.save() }
-    func clearRecents() { history.clear(); history.save() }
+    func recordHistory(_ t: String) {
+        historyGate.recordActiveLookup(t)
+        history = historyGate.history
+        history.save()
+    }
+    func removeHistory(_ w: String) {
+        var h = history
+        h.remove(w)
+        historyGate = LookupHistoryGate(history: h, suppressRecord: false)
+        history = h
+        history.save()
+    }
+    func clearRecents() {
+        var h = history
+        h.clear()
+        historyGate = LookupHistoryGate(history: h, suppressRecord: false)
+        history = h
+        history.save()
+    }
 
     func select(_ id: Suggestion.ID?) {
         selection = id

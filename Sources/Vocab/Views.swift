@@ -133,7 +133,7 @@ struct MainView: View {
         sidebarSelection = item
         switch item {
         case .suggestion(let id)?: lookup.select(id)
-        case .recent(let w)?: lookup.open(w, record: LookupOpenReason.historyBrowse.recordsHistory)
+        case .recent(let w)?: lookup.openFromHistory(w)
         case nil: break
         }
     }
