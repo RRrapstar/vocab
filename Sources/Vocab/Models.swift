@@ -134,25 +134,47 @@ final class LookupModel: ObservableObject {
             if Task.isCancelled || q != self.query.trimmingCharacters(in: .whitespacesAndNewlines) { return }
             self.suggestions = r.all
             self.suggestionsQuery = q
-            if let first = r.all.first {
-                self.selection = first.id
-                self.show(first.word, record: false)
-            } else {
-                self.selection = nil
-                self.show(q, record: false)
-            }
-            // A typed result that stays on screen > 1 s counts as a committed lookup.
-            // Skipped after 「最近查询」 browse (search-field mirror must not revive recording).
-            self.dwellTask = Task {
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                if Task.isCancelled || q != self.query.trimmingCharacters(in: .whitespacesAndNewlines) { return }
-                guard !self.searchedTerm.isEmpty else { return }
-                if self.historyGate.commitDwell(self.searchedTerm) {
-                    self.history = self.historyGate.history
-                    self.history.save()
-                }
+            // No local headword match: look the literal query up (维基百科 / 百度百科 included) and
+            // only fall back to the first 「你是不是要找」 guess when no online source has it.
+            let plan = TypedLookupPlan.make(query: q, suggestions: r.all,
+                                            hasNetworkSources: DictionarySelection.enabled().contains(where: \.isNetwork))
+            self.selection = plan.select
+            self.show(plan.show, record: false, fallback: plan.fallback.map { (q, $0) })
+            self.armDwell(q)
+        }
+    }
+
+    /// A typed result that stays on screen > 1 s counts as a committed lookup.
+    /// Skipped after 「最近查询」 browse (search-field mirror must not revive recording), and while
+    /// the literal query waits for its online answers (re-armed once they decide what's shown).
+    private func armDwell(_ q: String) {
+        dwellTask?.cancel()
+        dwellTask = Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if Task.isCancelled || q != self.query.trimmingCharacters(in: .whitespacesAndNewlines) { return }
+            if self.pendingFallback != nil { return }
+            guard !self.searchedTerm.isEmpty else { return }
+            if self.historyGate.commitDwell(self.searchedTerm) {
+                self.history = self.historyGate.history
+                self.history.save()
             }
         }
+    }
+
+    /// Literal query on screen with a spelling guess held back until the online sources answer.
+    private var pendingFallback: (query: String, guess: Suggestion, wait: NetworkFallbackWait)?
+
+    private func resolveFallback(_ d: NetworkFallbackWait.Decision) {
+        guard d != .wait, let p = pendingFallback else { return }
+        pendingFallback = nil
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q == p.query else { return }   // the user typed on meanwhile
+        if d == .fallBack {
+            VocabLog.log("lookup \(p.wait.term): not found online, showing \(p.guess.word)")
+            selection = p.guess.id
+            show(p.guess.word, record: false)
+        }
+        armDwell(q)
     }
 
     /// Bumped when the enabled set / order / prefs change, so views reading DictionarySelection re-render.
@@ -208,8 +230,11 @@ final class LookupModel: ObservableObject {
     /// Show the entries for a word without touching the search field.
     /// Local dictionaries come first (milliseconds); network sources are fetched separately and appended.
     /// `browsing`: a 「最近查询」 row shown under an empty search field (skip the empty-field guard).
-    func show(_ word: String, record: Bool = true, browsing: Bool = false) {
+    /// `fallback`: (typed query, spelling guess) to show instead when local and every online source miss `word`.
+    func show(_ word: String, record: Bool = true, browsing: Bool = false,
+              fallback: (query: String, guess: Suggestion)? = nil) {
         showTask?.cancel(); cancelNet()
+        pendingFallback = nil
         let dicts = DictionarySelection.enabled()
         let net = dicts.filter(\.isNetwork)
         showTask = Task {
@@ -239,6 +264,13 @@ final class LookupModel: ObservableObject {
             self.searchedTerm = term
             self.rebuildEntries()
             if record { self.recordVisit(term) }
+            if let fb = fallback, r.entries.isEmpty {
+                // Cached answers are real articles (failures aren't cached); a status row means "still fetching".
+                let foundCached = net.contains { d in !missing.contains { $0.id == d.id } && self.netShown[d.id] != nil }
+                let wait = NetworkFallbackWait(term: term, waiting: Set(missing.map(\.id)), foundAlready: foundCached)
+                self.pendingFallback = (fb.query, fb.guess, wait)
+                if wait.decision != .wait { self.resolveFallback(wait.decision); return }
+            }
             for d in missing { self.fetchNetwork(term, d) }
         }
     }
@@ -263,6 +295,15 @@ final class LookupModel: ObservableObject {
             if Task.isCancelled || self.searchedTerm != term { return }
             if !failed { self.netCache[key] = .some(e) }
             if d.isWikipedia && lang != self.wikiLanguage { return }   // the switcher moved on meanwhile
+            if var p = self.pendingFallback, p.wait.term == term {
+                let decision = p.wait.answer(d.id, term: term, found: !failed && e != nil)
+                self.pendingFallback = p
+                if decision == .fallBack { self.resolveFallback(decision); return }   // keep "mare" from flashing empty
+                self.netShown[d.id] = e
+                self.rebuildEntries()
+                self.resolveFallback(decision)
+                return
+            }
             self.netShown[d.id] = e
             self.rebuildEntries()
         })

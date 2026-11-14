@@ -294,6 +294,31 @@ case "suggest":
         print("   lookup → \(fb.word): \(Set(fb.entries.map(\.dictionary.name)).sorted().joined(separator: ", "))")
     }
 
+case "online":
+    // vocab-smoke online <query>: what a typed query shows, and what 维基百科 / 百度百科 return for it (real network).
+    _ = NSApplication.shared
+    for q in args.dropFirst(2) {
+        let r = Suggester.suggest(q, in: dicts())
+        let plan = TypedLookupPlan.make(query: q, suggestions: r.all, hasNetworkSources: true)
+        print("\(q): matches=[\(r.matches.prefix(5).joined(separator: ", "))] 你是不是要找=[\(r.spelling.joined(separator: ", "))]")
+        print("   shows \(plan.show)  fallback=\(plan.fallback?.word ?? "-")")
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached {
+            switch await WikipediaClient.fetch(plan.show) {
+            case .found(let a): print("   维基百科: found \(a.lang):\(a.title) — \(a.text.prefix(90))")
+            case .notFound: print("   维基百科: not found")
+            case .failed: print("   维基百科: failed")
+            }
+            switch await BaikeClient.fetch(plan.show) {
+            case .found(let l): print("   百度百科: found \(l.title) — \(l.abstract.prefix(60))")
+            case .notFound: print("   百度百科: not found")
+            case .failed: print("   百度百科: failed")
+            }
+            sem.signal()
+        }
+        while sem.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+
 case "prefs":
     // vocab-smoke prefs <dictionary name part> <word> [key=value ...]
     //   Renders <word> with Vocab-local dictionary prefs (kept in a scratch defaults suite).

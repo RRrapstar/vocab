@@ -82,7 +82,8 @@ public enum WikipediaClient {
 
     // MARK: network
 
-    public static let session: URLSession = {
+    /// Shared by Wikipedia and 百度百科; tests swap in a mocked session.
+    nonisolated(unsafe) public static var session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 6
         c.timeoutIntervalForResource = 8
