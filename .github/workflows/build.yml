@@ -1,0 +1,42 @@
+
+name: Build Vocab for macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Check environment
+        run: |
+          uname -m
+          swift --version
+          xcodebuild -version
+
+      - name: Build application
+        run: make app
+
+      - name: Verify application
+        run: |
+          file build/Vocab.app/Contents/MacOS/Vocab
+          codesign --verify --deep --strict build/Vocab.app
+
+      - name: Package application
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/Vocab.app Vocab-arm64.zip
+
+      - name: Upload application
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vocab-macOS
+          path: Vocab-arm64.zip
+          retention-days: 30
